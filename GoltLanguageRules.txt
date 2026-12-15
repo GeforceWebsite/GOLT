@@ -1,7 +1,7 @@
 ================================
 GOLT LANGUAGE RULES
 Version 0.2.0
-NOTHING HERE WILL ANY DIFFER, ONLY ADD MORE
+NOTHING HERE WILL CHANGE, ONLY ADDING MORE RULES
 ================================
 
 COMMENTS
