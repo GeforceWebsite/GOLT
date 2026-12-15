@@ -1,0 +1,31 @@
+================================
+GOLT LANGUAGE RULES
+Version 0.1.1
+================================
+
+COMMENTS
+-- Comments start with two hyphens.
+
+VARIABLES
+let variableName = value
+
+- Must start with a lowercase letter.
+- Can be changed.
+- Cannot share names with constants.
+
+CONSTANTS
+const ConstantName = value
+
+- Must start with an uppercase letter.
+- Cannot be changed.
+- Cannot share names with variables.
+
+STRINGS
+- Must use double quotation marks.
+
+NUMBERS
+- Supports integers and decimal numbers.
+
+BOOLEANS
+- true
+- false
