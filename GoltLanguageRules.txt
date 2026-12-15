@@ -1,6 +1,7 @@
 ================================
 GOLT LANGUAGE RULES
-Version 0.1.1
+Version 0.2.0
+NOTHING HERE WILL ANY DIFFER, ONLY ADD MORE
 ================================
 
 COMMENTS
@@ -29,3 +30,11 @@ NUMBERS
 BOOLEANS
 - true
 - false
+
+MATH
+- + = add
+- - = subtraction
+- * = multiplication
+- / = division 
+- % = remainder
+- ^ = exponentiation
