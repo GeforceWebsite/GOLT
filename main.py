@@ -1,7 +1,7 @@
 
 # =====
 # GOLT language
-# V : 0.2.0
+# V : 0.2.1
 # Features:
 # - Variables
 # - Mathematical expressions
