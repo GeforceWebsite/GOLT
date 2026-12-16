@@ -1,6 +1,6 @@
 ================================
 GOLT LANGUAGE RULES
-Version 0.2.0
+Version 0.3.0
 NOTHING HERE WILL CHANGE, ONLY ADDING MORE RULES
 ================================
 
@@ -32,9 +32,44 @@ BOOLEANS
 - false
 
 MATH
-- + = add
+- + = addition
 - - = subtraction
 - * = multiplication
-- / = division 
+- / = division
 - % = remainder
 - ^ = exponentiation
+
+SYSTEM NAMESPACE
+- The built-in system namespace must be written in lowercase.
+- Access system properties using system.PROPERTY.
+- Example: say system.ERROR_MODE
+- Example: let system.ERROR_MODE = "pause"
+
+COMPARISON OPERATORS
+- == = equal to
+- != = not equal to
+- > = greater than
+- < = less than
+- >= = greater than or equal to
+- <= = less than or equal to
+
+LOGICAL OPERATORS
+- not = reverses a boolean value
+- and = true when both values are true
+- or = true when at least one value is true
+- Logical operators require boolean values.
+- Parentheses can group logical expressions.
+
+CONDITIONALS
+if condition then
+    -- Code to execute when the condition is true.
+else
+    -- Code to execute when the condition is false.
+end
+
+- The if keyword starts a conditional statement.
+- The then keyword is required after the condition.
+- The else block is optional.
+- The end keyword is required to close the conditional.
+- Nested conditional statements are supported.
+- Conditions must evaluate to true or false.
