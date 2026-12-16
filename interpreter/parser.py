@@ -289,7 +289,7 @@ class ExpressionParser:
 
             self.position += 1
 
-            result = self.parse_additive()
+            result = self.parse_or()
 
             # Make sure the closing parenthesis exists.
             if not self.match(")"):
@@ -303,6 +303,144 @@ class ExpressionParser:
             f"Unexpected token '{value}'!"
         )
 
+    def apply_comparison(self, left, operator, right):
+        both_numbers = (
+            self.is_number(left) and self.is_number(right)
+        )
+        both_booleans = (
+            isinstance(left,bool) and isinstance(right,bool)
+        )
+
+        if operator in ("==", "!="):
+            if not (both_numbers or both_booleans):
+                raise ExpressionError(
+                    "Cannot compare these value types!"
+                )
+        elif not both_numbers:
+            raise ExpressionError(
+                "Ordered comparisons require numbers!"
+            )
+        if operator == "==":
+            return left == right
+        elif operator == "!=":
+            return left != right
+        elif operator == ">":
+            return left > right
+        elif operator == "<":
+            return left < right
+        elif operator == ">=":
+            return left >= right
+        elif operator == "<=":
+            return left <= right
+        raise ExpressionError(
+            f"Unknown comparison '{operator}'"
+        )
+    def parse_comparison(self):
+
+    # First calculate the expression on the left.
+        left = self.parse_additive()
+
+        token = self.current()
+
+    # Check whether a comparison operator exists.
+        if token is not None and token[0] == "COMPARISON":
+
+            operator = token[1]
+            self.position += 1
+
+            # Calculate the expression on the right.
+            right = self.parse_additive()
+
+            return self.apply_comparison(
+                left, operator, right
+            )
+        return left
+
+    def parse_not(self):
+
+        token = self.current()
+
+        # Check whether the next token is "not".
+        if token is not None and token[0] == "NAME" and token[1] == "not":
+
+            self.position += 1
+
+            # Read the expression after NOT.
+            value = self.parse_not()
+
+            # NOT only works with booleans.
+            if not isinstance(value, bool):
+                raise ExpressionError(
+                    "NOT requires a boolean value!"
+            )
+
+            return not value
+
+        return self.parse_comparison()
+
+
+    # ======================================
+    # Logical AND
+    # ======================================
+
+    def parse_and(self):
+
+        left = self.parse_not()
+
+        # Process AND operators.
+        while self.current() is not None:
+
+            token = self.current()
+
+            if token[0] != "NAME" or token[1] != "and":
+                break
+
+            self.position += 1
+
+            right = self.parse_not()
+
+            # AND requires two boolean values.
+            if not isinstance(left, bool) or not isinstance(right, bool):
+                raise ExpressionError(
+                    "AND requires boolean values!"
+            )
+
+            left = left and right
+
+        return  left
+
+
+    # ======================================
+    # Logical OR
+    # ======================================
+
+    def parse_or(self):
+
+        left = self.parse_and()
+
+        # Process OR operators.
+        while self.current() is not None:
+
+            token = self.current()
+
+            if token[0] != "NAME" or token[1] != "or":
+                break
+
+            self.position += 1
+
+            right = self.parse_and()
+
+            # OR requires two boolean values.
+            if not isinstance(left, bool) or not isinstance(right, bool):
+                raise ExpressionError(
+                    "OR requires boolean values!"
+            )
+
+            left = left or right
+
+        return left
+
+    
     # ======================================
     # Start parsing
     # ======================================
@@ -312,7 +450,7 @@ class ExpressionParser:
         if not self.tokens:
             raise ExpressionError("Empty expression!")
 
-        result = self.parse_additive()
+        result = self.parse_or()
 
         # Make sure there are no leftover tokens.
         if self.current() is not None:
