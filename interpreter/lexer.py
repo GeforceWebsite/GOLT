@@ -1,7 +1,7 @@
 
 # ==========================================
 # GOLT LEXER
-# Version: 0.2.1
+# Version: 0.3
 # Recognizes names, numbers, operators and dots.
 # ==========================================
 
@@ -17,6 +17,7 @@ class LexerError(Exception):
 TOKEN_PATTERN = re.compile(
     r"\s*(?:(?P<number>(?:0|[1-9][0-9]*)(?:\.[0-9]+)?)"
     r"|(?P<name>[A-Za-z_][A-Za-z0-9_]*)"
+    r"|(?P<comparison>==|!=|>=|<=|>|<)"
     r"|(?P<operator>[+\-*/%^()])"
     r"|(?P<dot>\.))"
 )
@@ -49,6 +50,9 @@ def tokenize(expression):
 
         elif match.group("name") is not None:
             tokens.append(("NAME", match.group("name")))
+
+        elif match.group("comparison") is not None:
+            tokens.append(("COMPARISON", match.group("comparison")))
 
         elif match.group("operator") is not None:
             tokens.append(("OPERATOR", match.group("operator")))
