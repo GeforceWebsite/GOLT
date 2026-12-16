@@ -1,8 +1,15 @@
 ================================
 GOLT LANGUAGE RULES
-Version 0.3.0
+Version 0.4.0
 NOTHING HERE WILL CHANGE, ONLY ADDING MORE RULES
 ================================
+
+LANGUAGE DESIGN
+- GOLT is a strict, readable programming language.
+- Every feature must have exactly one official way to be written.
+- GOLT does not use syntax aliases or multiple interchangeable forms.
+- This keeps code predictable and makes teamwork easier.
+- Programs should be clear and consistent.
 
 COMMENTS
 -- Comments start with two hyphens.
@@ -13,6 +20,15 @@ let variableName = value
 - Must start with a lowercase letter.
 - Can be changed.
 - Cannot share names with constants.
+
+LOCAL VARIABLES
+local variableName = value
+
+- Must start with a lowercase letter.
+- Can be changed.
+- Are local to the loop in which they are declared.
+- Can be read and changed in that loop's body and term section.
+- Cannot be accessed after the loop ends.
 
 CONSTANTS
 const ConstantName = value
@@ -73,3 +89,47 @@ end
 - The end keyword is required to close the conditional.
 - Nested conditional statements are supported.
 - Conditions must evaluate to true or false.
+
+FOR LOOPS
+for i = 1, 5 do
+    -- Code to repeat.
+end
+
+- The for keyword starts a counted loop.
+- The loop variable must start with a lowercase letter.
+- The first value is the starting number.
+- The second value is the ending number.
+- The loop counts upward by 1.
+- The ending number is included.
+- If the starting number is greater than the ending number, the loop has zero iterations.
+- The loop variable is local to the loop.
+- The do keyword is required.
+- The end keyword closes the loop.
+
+WHILE LOOPS
+while (condition)
+    -- Code to repeat while the condition is true.
+end
+
+- The while keyword starts a condition-controlled loop.
+- The condition is checked before each iteration.
+- The loop continues while the condition evaluates to true.
+- The condition must evaluate to true or false.
+- The end keyword closes the loop.
+
+TERM SECTIONS
+term : soft
+    -- Code to run when the loop has completed at least one iteration.
+
+term : hard
+    -- Code to run when the loop finishes, including when it has zero iterations.
+
+- A loop may have one optional term section.
+- The term section appears after the loop body and before the loop's end keyword.
+- term : soft runs only if the loop completed at least one iteration.
+- term : hard runs even if the loop completed zero iterations.
+- The term section runs once, after the loop finishes.
+- soft and hard are the only supported term modes.
+- The words soft and hard are fixed language keywords, not custom labels.
+- The term section can read and change local variables belonging to its loop.
+- The term section can read and change that loop's counter variable, when the loop has one.
