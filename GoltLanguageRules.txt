@@ -1,6 +1,6 @@
 ================================
 GOLT LANGUAGE RULES
-Version 0.6.0
+Version 0.7.0
 NOTHING HERE WILL CHANGE, ONLY ADDING MORE RULES
 ================================
 
@@ -85,6 +85,7 @@ helloWorld("USA", "12:21")
 - Calls must provide exactly the number of arguments in the definition.
 - Functions can call other functions and can be called before their definition.
 - Maximum call depth is 100.
+- GOLT functions do not return a value in version 0.7.0.
 
 PARAMETER CHECKS AND ABORT
 function helloWorld(country)
@@ -136,3 +137,55 @@ NESTED DATA
 EMPTY DATA STRUCTURES
 let emptyArray = []
 let emptyDictionary = {}
+
+EXTENSIONS
+IMPORT SYNTAX
+import standard ai
+import custom link
+- Imports are allowed only at the top level of a GOLT program.
+- The first word selects the extension category: standard or custom.
+- The second word is the extension's lowercase name.
+- An extension must be imported before it can be called.
+- Importing the same extension more than once does not load it again.
+
+EXTENSION NAMESPACES
+custom.link.someFunction()
+standard.ai.someFunction()
+- Every extension call uses category.extension.function.
+- The full namespace is required; the extension name alone is not enough.
+- Standard and custom extensions with the same name are separate extensions.
+- Extension functions may be used inside expressions when they return a GOLT value.
+
+EXTENSION FOLDERS
+- Standard extensions are stored in standard/extensionName/.
+- Custom extensions are stored in custom/extensionName/.
+- Every extension folder contains extension_info.txt.
+- An extension can contain a GOLT entry file, a Python entry file, or both.
+
+EXTENSION MANIFEST
+Example extension_info.txt:
+name = link
+version = 1.0.0
+golt_entry = main.golt
+python_entry = main.py
+- name must match the extension folder name.
+- version is required.
+- golt_entry is optional and must point to a .golt file inside the extension folder.
+- python_entry is optional and must point to a .py file inside the extension folder.
+- At least one entry file must be provided.
+- If both entry files are provided, the extension is hybrid.
+
+GOLT EXTENSIONS
+- A GOLT extension entry file contains function definitions only.
+- Imported GOLT functions are called using category.extension.function().
+- A GOLT extension function can call Python functions in the same hybrid extension.
+- GOLT extension functions follow the normal GOLT function and parameter rules.
+
+PYTHON EXTENSIONS
+- A Python extension entry file must define register().
+- register() returns a dictionary where each key is a GOLT function name and each value is a Python function.
+- Only functions listed by register() are visible to GOLT.
+- Python extension functions may return strings, numbers, booleans, arrays, dictionaries, or no value.
+- Python entry files may import helper files from their own extension folder.
+- Python extensions run with the same permissions as the GOLT interpreter; they are not sandboxed.
+- Only load Python extensions from sources you trust.
