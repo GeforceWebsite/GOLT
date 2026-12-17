@@ -1,6 +1,6 @@
 ================================
 GOLT LANGUAGE RULES
-Version 0.4.0
+Version 0.5.0
 NOTHING HERE WILL CHANGE, ONLY ADDING MORE RULES
 ================================
 
@@ -26,9 +26,9 @@ local variableName = value
 
 - Must start with a lowercase letter.
 - Can be changed.
-- Are local to the loop in which they are declared.
-- Can be read and changed in that loop's body and term section.
-- Cannot be accessed after the loop ends.
+- Are local to the loop or function in which they are declared.
+- Can be read and changed in that scope.
+- Cannot be accessed after that scope ends.
 
 CONSTANTS
 const ConstantName = value
@@ -133,3 +133,26 @@ term : hard
 - The words soft and hard are fixed language keywords, not custom labels.
 - The term section can read and change local variables belonging to its loop.
 - The term section can read and change that loop's counter variable, when the loop has one.
+
+
+FUNCTIONS
+function greet()
+    say "Hello!"
+end
+
+greet()
+
+- The function keyword starts a function definition.
+- Function names must start with a lowercase letter.
+- Function definitions must be at the top level of the program.
+- Parentheses are required and must be empty in version 0.5.0.
+- The end keyword closes the function.
+- A function definition does not execute its body.
+- A function runs only when called using functionName().
+- Functions can be called before or after their definition in the file.
+- Functions can call other functions.
+- Each function call has its own local scope.
+- Functions can read global variables.
+- LET changes a local variable if one with that name exists; otherwise it changes a global variable.
+- LOCAL variables declared inside a function disappear when that call ends.
+- Parameters, arguments, return values, and nested function definitions are not supported in version 0.5.0.
