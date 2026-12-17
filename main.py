@@ -39,7 +39,7 @@ constants = {}
 
 system = {
     "ERROR_MODE": "stop",
-    "VERSION": "0.4.0",
+    "VERSION": "0.5.0",
     "DEBUG": False
 }
 
@@ -71,7 +71,7 @@ def check_name(name, is_constant=False):
     reserved = {
         "let", "local", "const", "say", "true", "false", "system",
         "not", "and", "or", "then", "if", "else", "end",
-        "for", "do", "term", "soft", "hard", "while"
+        "for", "do", "term", "soft", "hard", "while", "function"
     }
 
     if name in reserved:
@@ -199,7 +199,7 @@ def execute_statement(line, line_number, local_scopes=None):
 
         if not local_scopes:
             raise GoltError(
-                "LOCAL variables can only be declared inside a loop!"
+                "LOCAL variables can only be declared inside a loop or function!"
             )
 
         declaration = line[6:].split("=", 1)
@@ -361,7 +361,7 @@ def run_golt_file(file_path):
 def main():
 
     if len(sys.argv) != 2:
-        print("GOLT 0.4.0")
+        print("GOLT 0.5.0")
         print("Usage: python main.py programs/hello.golt")
         return
 
