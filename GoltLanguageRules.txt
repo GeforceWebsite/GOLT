@@ -1,158 +1,138 @@
 ================================
 GOLT LANGUAGE RULES
-Version 0.5.0
+Version 0.6.0
 NOTHING HERE WILL CHANGE, ONLY ADDING MORE RULES
 ================================
 
 LANGUAGE DESIGN
-- GOLT is a strict, readable programming language.
-- Every feature must have exactly one official way to be written.
-- GOLT does not use syntax aliases or multiple interchangeable forms.
-- This keeps code predictable and makes teamwork easier.
-- Programs should be clear and consistent.
+- GOLT is strict and readable.
+- Every feature has exactly one official syntax.
+- No syntax aliases or interchangeable forms.
+- Programs should be predictable and consistent.
 
 COMMENTS
 -- Comments start with two hyphens.
 
 VARIABLES
 let variableName = value
-
-- Must start with a lowercase letter.
-- Can be changed.
-- Cannot share names with constants.
+- Variable names start lowercase and can be changed.
 
 LOCAL VARIABLES
 local variableName = value
-
-- Must start with a lowercase letter.
-- Can be changed.
-- Are local to the loop or function in which they are declared.
-- Can be read and changed in that scope.
-- Cannot be accessed after that scope ends.
+- Local variables start lowercase and belong to the current loop or function scope.
 
 CONSTANTS
 const ConstantName = value
+- Constant names start uppercase and cannot be changed.
 
-- Must start with an uppercase letter.
-- Cannot be changed.
-- Cannot share names with variables.
-
-STRINGS
-- Must use double quotation marks.
-
-NUMBERS
-- Supports integers and decimal numbers.
-
-BOOLEANS
-- true
-- false
+STRINGS AND NUMBERS
+- Strings use double quotation marks.
+- Numbers may be integers or decimals.
+- Booleans are true and false.
 
 MATH
-- + = addition
-- - = subtraction
-- * = multiplication
-- / = division
-- % = remainder
-- ^ = exponentiation
+- + addition; - subtraction; * multiplication; / division; % remainder; ^ exponentiation.
+- + also joins two strings.
 
 SYSTEM NAMESPACE
-- The built-in system namespace must be written in lowercase.
-- Access system properties using system.PROPERTY.
-- Example: say system.ERROR_MODE
-- Example: let system.ERROR_MODE = "pause"
+- The namespace is lowercase: system.PROPERTY.
+- ERROR_MODE accepts "stop" or "pause".
 
-COMPARISON OPERATORS
-- == = equal to
-- != = not equal to
-- > = greater than
-- < = less than
-- >= = greater than or equal to
-- <= = less than or equal to
-
-LOGICAL OPERATORS
-- not = reverses a boolean value
-- and = true when both values are true
-- or = true when at least one value is true
-- Logical operators require boolean values.
-- Parentheses can group logical expressions.
+COMPARISONS AND LOGIC
+- ==, !=, >, <, >=, <=
+- not, and, or
+- Logical operators require booleans.
 
 CONDITIONALS
 if condition then
-    -- Code to execute when the condition is true.
+    -- Code
 else
-    -- Code to execute when the condition is false.
+    -- Optional code
 end
-
-- The if keyword starts a conditional statement.
-- The then keyword is required after the condition.
-- The else block is optional.
-- The end keyword is required to close the conditional.
-- Nested conditional statements are supported.
-- Conditions must evaluate to true or false.
+- else is optional; conditions must be booleans.
 
 FOR LOOPS
 for i = 1, 5 do
-    -- Code to repeat.
+    -- Code
 end
-
-- The for keyword starts a counted loop.
-- The loop variable must start with a lowercase letter.
-- The first value is the starting number.
-- The second value is the ending number.
-- The loop counts upward by 1.
-- The ending number is included.
-- If the starting number is greater than the ending number, the loop has zero iterations.
+- Counts upward by 1, includes the ending value, and starts with the supplied number.
 - The loop variable is local to the loop.
-- The do keyword is required.
-- The end keyword closes the loop.
 
 WHILE LOOPS
 while (condition)
-    -- Code to repeat while the condition is true.
+    -- Code
 end
-
-- The while keyword starts a condition-controlled loop.
-- The condition is checked before each iteration.
-- The loop continues while the condition evaluates to true.
-- The condition must evaluate to true or false.
-- The end keyword closes the loop.
+- Checks the condition before each iteration.
 
 TERM SECTIONS
 term : soft
-    -- Code to run when the loop has completed at least one iteration.
-
+    -- Runs only if the loop completed at least one iteration.
 term : hard
-    -- Code to run when the loop finishes, including when it has zero iterations.
-
-- A loop may have one optional term section.
-- The term section appears after the loop body and before the loop's end keyword.
-- term : soft runs only if the loop completed at least one iteration.
-- term : hard runs even if the loop completed zero iterations.
-- The term section runs once, after the loop finishes.
-- soft and hard are the only supported term modes.
-- The words soft and hard are fixed language keywords, not custom labels.
-- The term section can read and change local variables belonging to its loop.
-- The term section can read and change that loop's counter variable, when the loop has one.
-
+    -- Runs even if the loop completed zero iterations.
+- A loop has at most one term section, which runs once after normal completion.
+- The term section can access the loop's local variables and counter.
 
 FUNCTIONS
-function greet()
-    say "Hello!"
+function helloWorld(country, time)
+    -- Function code
 end
+helloWorld("USA", "12:21")
+- Function definitions are top-level and run only when called.
+- Function names and parameter names may start with an uppercase or lowercase letter.
+- ParameterCheck is a reserved built-in name and cannot be used as a function name.
+- Ordinary variables and local variables still start lowercase.
+- Parameters are local to each function call.
+- Calls must provide exactly the number of arguments in the definition.
+- Functions can call other functions and can be called before their definition.
+- Maximum call depth is 100.
 
-greet()
+PARAMETER CHECKS AND ABORT
+function helloWorld(country)
+    ParameterCheck(country, "string")
+    -- Normal function code
+    abort
+        -- Runs if a ParameterCheck fails
+end
+- Supported types: "string", "number", "boolean", "array", "dictionary".
+- A successful check continues normally.
+- A failed check stops normal function execution and runs the function's abort section.
+- If no abort section exists, the function ends immediately.
+- Each function has at most one abort section, after its normal body.
 
-- The function keyword starts a function definition.
-- Function names must start with a lowercase letter.
-- Function definitions must be at the top level of the program.
-- Parentheses are required and must be empty in version 0.5.0.
-- The end keyword closes the function.
-- A function definition does not execute its body.
-- A function runs only when called using functionName().
-- Functions can be called before or after their definition in the file.
-- Functions can call other functions.
-- Each function call has its own local scope.
-- Functions can read global variables.
-- LET changes a local variable if one with that name exists; otherwise it changes a global variable.
-- LOCAL variables declared inside a function disappear when that call ends.
-- Parameters, arguments, return values, and nested function definitions are not supported in version 0.5.0.
+ARRAYS
+let numbers = [10, 20, 30]
+say numbers[1]
+numbers[2] = 50
+numbers.add(60)
+numbers.remove(1)
+say numbers.length
+say numbers.contains(20)
+- Array indexes start at 1.
+- Every item in one array must have the same data type.
+- An empty array takes its type when the first item is added.
+- add(value) appends one item; remove(index) removes and returns the indexed item.
+- length returns the number of items.
+- contains(value) returns the first matching value, or false if not found.
+
+DICTIONARIES
+let player = {
+    "name" = "Alex",
+    "score" = 100
+}
+say player["name"]
+player["score"] = 200
+player["rank"] = "Gold"
+player.remove("score")
+say player.has("name")
+- Keys are strings in double quotes.
+- Entries use = and are separated by commas.
+- Values may be any supported GOLT data type.
+- Brackets access values; remove(key) removes an entry; has(key) returns a boolean.
+
+NESTED DATA
+- Arrays and dictionaries may contain nested arrays and dictionaries.
+- Indexing may be chained, for example player["inventory"][1].
+
+EMPTY DATA STRUCTURES
+let emptyArray = []
+let emptyDictionary = {}
