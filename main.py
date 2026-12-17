@@ -1,11 +1,12 @@
 # ==========================================
 # GOLT LANGUAGE
-# Version: 0.4.0
+# Version: 0.5.0
 # Features:
 # - Variables and constants
 # - Mathematical expressions
 # - Logic and conditionals
-# - FOR loops and loop-local variables
+# - FOR and WHILE loops
+# - Loop-local variables
 # - TERM sections
 # ==========================================
 
