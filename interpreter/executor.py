@@ -1,7 +1,7 @@
 # ==========================================
 # GOLT EXECUTOR
 # Version: 0.5.0
-# Handles IF blocks, FOR loops, WHILE loops, and TERM sections.
+# Handles IF blocks, FOR and WHILE loops, TERM sections, and functions.
 # ==========================================
 
 import re
@@ -57,7 +57,7 @@ def parse_program(source_code):
 
         return loop_body, term_mode, term_body, next_index
 
-    def parse_block(start_index):
+    def parse_block(start_index, allow_functions=False):
 
         nodes = []
         index = start_index
@@ -85,10 +85,63 @@ def parse_program(source_code):
                 )
 
             # ======================================
+            # FUNCTION DEFINITION
+            # ======================================
+
+            if line == "function" or line.startswith("function "):
+
+                # Functions are declared only at the top level.
+                if not allow_functions:
+                    raise ExecutorError(
+                        "FUNCTION definitions must be at the top level.",
+                        line_number
+                    )
+
+                # Version 0.5.0 supports empty parameter lists only.
+                match = re.fullmatch(
+                    r"function\s+([a-z][A-Za-z0-9_]*)\(\)",
+                    line
+                )
+
+                if not match:
+                    raise ExecutorError(
+                        "Invalid FUNCTION. Expected: function greet()",
+                        line_number
+                    )
+
+                function_name = match.group(1)
+                reserved_names = {
+                    "let", "local", "const", "say", "true", "false",
+                    "system", "not", "and", "or", "then", "if",
+                    "else", "end", "for", "do", "term", "soft",
+                    "hard", "while", "function"
+                }
+                if function_name in reserved_names:
+                    raise ExecutorError(
+                        f"'{function_name}' is a reserved word.",
+                        line_number
+                    )
+
+                function_body, end_index, stop_word = parse_block(index + 1)
+                if stop_word != "end":
+                    raise ExecutorError(
+                        "Missing END for FUNCTION.",
+                        line_number
+                    )
+
+                nodes.append({
+                    "type": "function_def",
+                    "name": function_name,
+                    "line": line_number,
+                    "body": function_body
+                })
+                index = end_index + 1
+
+            # ======================================
             # IF STATEMENT
             # ======================================
 
-            if line == "if" or line.startswith("if "):
+            elif line == "if" or line.startswith("if "):
 
                 match = re.fullmatch(r"if\s+(.+?)\s+then", line)
 
@@ -228,24 +281,48 @@ def parse_program(source_code):
                 index = next_index
 
             # ======================================
-            # NORMAL COMMAND
+            # FUNCTION CALL
             # ======================================
 
             else:
 
-                # This is a normal GOLT command.
-                nodes.append({
-                    "type": "statement",
-                    "line": line_number,
-                    "code": line
-                })
+                # Function calls have one strict form: functionName()
+                call_match = re.fullmatch(
+                    r"([a-z][A-Za-z0-9_]*)\(\)",
+                    line
+                )
+
+                if call_match:
+                    function_name = call_match.group(1)
+                    if function_name in {
+                        "let", "local", "const", "say", "true", "false",
+                        "system", "not", "and", "or", "then", "if",
+                        "else", "end", "for", "do", "term", "soft",
+                        "hard", "while", "function"
+                    }:
+                        raise ExecutorError(
+                            f"'{function_name}' is a reserved word.",
+                            line_number
+                        )
+                    nodes.append({
+                        "type": "function_call",
+                        "name": function_name,
+                        "line": line_number
+                    })
+                else:
+                    # This is a normal GOLT command.
+                    nodes.append({
+                        "type": "statement",
+                        "line": line_number,
+                        "code": line
+                    })
 
                 index += 1
 
         return nodes, index, None
 
     # Parse the complete GOLT program.
-    program, index, stop_word = parse_block(0)
+    program, index, stop_word = parse_block(0, allow_functions=True)
 
     # Block-ending words cannot appear without a matching block.
     if stop_word is not None:
@@ -253,6 +330,17 @@ def parse_program(source_code):
             f"Unexpected '{stop_word}' without a matching block.",
             index + 1
         )
+
+    # Function names must be unique within a GOLT program.
+    function_names = set()
+    for node in program:
+        if node["type"] == "function_def":
+            if node["name"] in function_names:
+                raise ExecutorError(
+                    f"Function '{node['name']}' is already defined.",
+                    node["line"]
+                )
+            function_names.add(node["name"])
 
     return program
 
@@ -269,6 +357,14 @@ def execute_program(
     handle_error
 ):
 
+    # Register every top-level function before running ordinary statements.
+    # This means a function may be called before its definition appears.
+    functions = {
+        node["name"]: node
+        for node in program
+        if node["type"] == "function_def"
+    }
+
     def report_error(error, line_number):
         # Let main.py decide whether execution should continue.
         return handle_error(error, line_number)
@@ -277,7 +373,7 @@ def execute_program(
         # bool is a subclass of int in Python, so reject it explicitly.
         return isinstance(value, (int, float)) and not isinstance(value, bool)
 
-    def run_term(node, local_scopes, completed_iteration):
+    def run_term(node, local_scopes, completed_iteration, call_depth):
 
         # A TERM section runs only after normal loop completion.
         # HARD also runs when a loop completes zero iterations.
@@ -287,20 +383,64 @@ def execute_program(
         )
 
         if should_run_term:
-            return run_nodes(node["term"], local_scopes)
+            return run_nodes(node["term"], local_scopes, call_depth)
 
         return True
 
-    def run_nodes(nodes, local_scopes):
+    def run_nodes(nodes, local_scopes, call_depth=0):
 
         # Execute each instruction in the current block.
         for node in nodes:
 
             # ======================================
+            # FUNCTION DEFINITIONS
+            # ======================================
+
+            if node["type"] == "function_def":
+                # Definitions are stored in the function table above.
+                # They do not execute until called.
+                continue
+
+            # ======================================
+            # FUNCTION CALLS
+            # ======================================
+
+            elif node["type"] == "function_call":
+                function = functions.get(node["name"])
+
+                if function is None:
+                    if not report_error(
+                        ValueError(
+                            f"Function '{node['name']}' is not defined."
+                        ),
+                        node["line"]
+                    ):
+                        return False
+                    continue
+
+                # Limit recursion to avoid crashing Python with endless calls.
+                if call_depth >= 100:
+                    if not report_error(
+                        ValueError("Maximum function call depth reached."),
+                        node["line"]
+                    ):
+                        return False
+                    continue
+
+                # Each call gets a fresh private local scope.
+                function_scope = {}
+                if not run_nodes(
+                    function["body"],
+                    [function_scope],
+                    call_depth + 1
+                ):
+                    return False
+
+            # ======================================
             # NORMAL COMMAND
             # ======================================
 
-            if node["type"] == "statement":
+            elif node["type"] == "statement":
                 try:
                     execute_statement(
                         node["code"],
@@ -336,7 +476,7 @@ def execute_program(
                 # Run only the selected branch.
                 selected_body = node["then"] if result else node["else"]
 
-                if not run_nodes(selected_body, local_scopes):
+                if not run_nodes(selected_body, local_scopes, call_depth):
                     return False
 
             # ======================================
@@ -372,7 +512,7 @@ def execute_program(
 
                     loop_scope[node["variable"]] = current_value
 
-                    if not run_nodes(node["body"], local_scopes):
+                    if not run_nodes(node["body"], local_scopes, call_depth):
                         local_scopes.pop()
                         return False
 
@@ -395,7 +535,7 @@ def execute_program(
 
                 # Run TERM before removing the loop's local scope.
                 if loop_completed_normally:
-                    if not run_term(node, local_scopes, completed_iteration):
+                    if not run_term(node, local_scopes, completed_iteration, call_depth):
                         local_scopes.pop()
                         return False
 
@@ -442,7 +582,7 @@ def execute_program(
                         break
 
                     # Execute one complete loop iteration.
-                    if not run_nodes(node["body"], local_scopes):
+                    if not run_nodes(node["body"], local_scopes, call_depth):
                         local_scopes.pop()
                         return False
 
@@ -451,7 +591,7 @@ def execute_program(
                 # TERM runs after normal completion, using the loop's local scope.
                 # HARD also runs when the condition was false at the beginning.
                 if loop_completed_normally:
-                    if not run_term(node, local_scopes, completed_iteration):
+                    if not run_term(node, local_scopes, completed_iteration, call_depth):
                         local_scopes.pop()
                         return False
 
