@@ -1,9 +1,10 @@
 # ==========================================
 # GOLT LEXER
-# Version: 0.5
-# Recognizes names, numbers, operators and dots.
+# Version: 0.6.0
+# Turns expression text into safe, readable tokens.
 # ==========================================
 
+import json
 import re
 
 
@@ -12,41 +13,42 @@ class LexerError(Exception):
 
 
 TOKEN_PATTERN = re.compile(
-    r"\s*(?:(?P<number>(?:0|[1-9][0-9]*)(?:\.[0-9]+)?)"
-    r"|(?P<name>[A-Za-z_][A-Za-z0-9_]*)"
-    r"|(?P<comparison>==|!=|>=|<=|>|<)"
-    r"|(?P<operator>[+\-*/%^()])"
-    r"|(?P<dot>\.))"
+    r'\s*(?:(?P<string>"(?:\\.|[^"\\])*")'
+    r'|(?P<number>(?:0|[1-9][0-9]*)(?:\.[0-9]+)?)'
+    r'|(?P<comparison>==|!=|>=|<=|>|<)'
+    r'|(?P<name>[A-Za-z_][A-Za-z0-9_]*)'
+    r'|(?P<symbol>[+\-*/%^()\[\]{}.,=]))'
 )
 
 
 def tokenize(expression):
+    """Read an expression from left to right without using eval()."""
     tokens = []
     position = 0
 
-    # Read the expression from left to right.
     while position < len(expression):
-
         if not expression[position:].strip():
             break
 
         match = TOKEN_PATTERN.match(expression, position)
-
         if not match:
-            raise LexerError(
-                f"Unexpected character '{expression[position]}'!"
-            )
+            raise LexerError(f"Unexpected character '{expression[position]}'!")
 
-        if match.group("number") is not None:
-            tokens.append(("NUMBER", match.group("number")))
+        if match.group("string") is not None:
+            try:
+                value = json.loads(match.group("string"))
+            except json.JSONDecodeError as error:
+                raise LexerError("Invalid string literal!") from error
+            tokens.append(("STRING", value))
+        elif match.group("number") is not None:
+            raw = match.group("number")
+            tokens.append(("NUMBER", float(raw) if "." in raw else int(raw)))
+        elif match.group("comparison") is not None:
+            tokens.append(("COMPARE", match.group("comparison")))
         elif match.group("name") is not None:
             tokens.append(("NAME", match.group("name")))
-        elif match.group("comparison") is not None:
-            tokens.append(("COMPARISON", match.group("comparison")))
-        elif match.group("operator") is not None:
-            tokens.append(("OPERATOR", match.group("operator")))
-        elif match.group("dot") is not None:
-            tokens.append(("DOT", "."))
+        else:
+            tokens.append(("SYMBOL", match.group("symbol")))
 
         position = match.end()
 
