@@ -1,7 +1,7 @@
 # ==========================================
 # GOLT FUNCTION MANAGER
-# Version: 0.6.0
-# Handles function arguments, local parameters, and abort sections.
+# Version: 0.7.0
+# Handles functions, parameters, and abort sections.
 # ==========================================
 
 
@@ -23,6 +23,7 @@ class FunctionManager:
         self.max_call_depth = max_call_depth
 
     def register(self, function_node):
+        """Register a normal or namespaced GOLT function."""
         name = function_node["name"]
         if name in self.functions:
             raise ValueError(f"Function '{name}' is already defined.")
@@ -38,44 +39,58 @@ class FunctionManager:
     @staticmethod
     def value_type(value):
         # bool must be checked before number because Python treats bool as an int.
-        if isinstance(value, bool): return "boolean"
-        if isinstance(value, (int, float)): return "number"
-        if isinstance(value, str): return "string"
-        if isinstance(value, list): return "array"
-        if isinstance(value, dict): return "dictionary"
+        if isinstance(value, bool):
+            return "boolean"
+        if isinstance(value, (int, float)):
+            return "number"
+        if isinstance(value, str):
+            return "string"
+        if isinstance(value, list):
+            return "array"
+        if isinstance(value, dict):
+            return "dictionary"
         return "unknown"
 
     def invoke(self, name, arguments, call_depth, run_nodes, evaluate_value, parent_scopes):
+        """Evaluate source-code arguments, then call the shared value-based runner."""
+        values = [evaluate_value(argument, parent_scopes) for argument in arguments]
+        return self.invoke_values(
+            name, values, call_depth, run_nodes, evaluate_value, parent_scopes
+        )
+
+    def invoke_values(self, name, values, call_depth, run_nodes, evaluate_value, parent_scopes):
+        """Call a function when its arguments have already been evaluated."""
         function = self.get(name)
         if function is None:
             raise ValueError(f"Function '{name}' is not defined.")
         self.check_depth(call_depth)
 
         parameters = function["parameters"]
-        if len(arguments) != len(parameters):
+        if len(values) != len(parameters):
             raise ValueError(
-                f"Function '{name}' expects {len(parameters)} argument(s), received {len(arguments)}."
+                f"Function '{name}' expects {len(parameters)} argument(s), received {len(values)}."
             )
 
-        # Evaluate arguments in the caller's scope, then bind them in a fresh function scope.
-        values = [evaluate_value(argument, parent_scopes) for argument in arguments]
+        # Each call gets a fresh local scope for its parameters.
         function_scope = dict(zip(parameters, values))
         function_scopes = parent_scopes + [function_scope]
 
         try:
-            # A normal function run returns False only when execution must stop.
-            return run_nodes(function["body"], function_scopes, call_depth + 1)
+            run_nodes(function["body"], function_scopes, call_depth + 1)
         except ParameterCheckError:
-            # A failed check jumps to the abort section, if one was supplied.
+            # A failed parameter check skips the normal body and runs ABORT.
             if function["abort"]:
-                return run_nodes(function["abort"], function_scopes, call_depth + 1)
-            # No abort section means the function ends immediately.
-            return True
+                run_nodes(function["abort"], function_scopes, call_depth + 1)
+            # GOLT functions do not have a RETURN feature yet, so they return no value.
+            return None
+        # GOLT functions do not have a RETURN feature yet, so they return no value.
+        return None
 
 
 def check_parameter(name, expected_type, local_scopes):
-    """Validate one parameter and raise a special signal on mismatch."""
-    if expected_type not in {"string", "number", "boolean", "array", "dictionary"}:
+    """Check a parameter's GOLT data type."""
+    supported = {"string", "number", "boolean", "array", "dictionary"}
+    if expected_type not in supported:
         raise ValueError(f"Unknown parameter type '{expected_type}'.")
 
     value = None
