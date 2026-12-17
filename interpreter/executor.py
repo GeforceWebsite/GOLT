@@ -1,7 +1,7 @@
 # ==========================================
 # GOLT EXECUTOR
-# Version: 0.4.0
-# Handles IF blocks, FOR loops, and TERM sections.
+# Version: 0.5.0
+# Handles IF blocks, FOR loops, WHILE loops, and TERM sections.
 # ==========================================
 
 import re
@@ -25,6 +25,37 @@ def parse_program(source_code):
 
     # Split the program into individual lines.
     lines = source_code.splitlines()
+
+    def parse_loop_sections(start_index, loop_name, line_number):
+
+        # Read the loop body until TERM or END.
+        loop_body, stop_index, stop_word = parse_block(start_index)
+        term_mode = None
+        term_body = []
+
+        # Parse the optional TERM section.
+        if stop_word in ("term : soft", "term : hard"):
+            term_mode = stop_word.split(":", 1)[1].strip()
+            term_body, term_end_index, stop_word = parse_block(stop_index + 1)
+
+            if stop_word != "end":
+                raise ExecutorError(
+                    f"Missing END for {loop_name} loop TERM section.",
+                    line_number
+                )
+
+            next_index = term_end_index + 1
+
+        elif stop_word == "end":
+            next_index = stop_index + 1
+
+        else:
+            raise ExecutorError(
+                f"Missing END for {loop_name} loop.",
+                line_number
+            )
+
+        return loop_body, term_mode, term_body, next_index
 
     def parse_block(start_index):
 
@@ -137,32 +168,11 @@ def parse_program(source_code):
                         line_number
                     )
 
-                # Read the loop body until TERM or END.
-                loop_body, stop_index, stop_word = parse_block(index + 1)
-                term_mode = None
-                term_body = []
-
-                # Parse the optional TERM section.
-                if stop_word in ("term : soft", "term : hard"):
-                    term_mode = stop_word.split(":", 1)[1].strip()
-                    term_body, term_end_index, stop_word = parse_block(stop_index + 1)
-
-                    if stop_word != "end":
-                        raise ExecutorError(
-                            "Missing END for FOR loop TERM section.",
-                            line_number
-                        )
-
-                    next_index = term_end_index + 1
-
-                elif stop_word == "end":
-                    next_index = stop_index + 1
-
-                else:
-                    raise ExecutorError(
-                        "Missing END for FOR loop.",
-                        line_number
-                    )
+                loop_body, term_mode, term_body, next_index = parse_loop_sections(
+                    index + 1,
+                    "FOR",
+                    line_number
+                )
 
                 nodes.append({
                     "type": "for",
@@ -170,6 +180,46 @@ def parse_program(source_code):
                     "variable": variable_name,
                     "start": start_expression,
                     "end": end_expression,
+                    "body": loop_body,
+                    "term_mode": term_mode,
+                    "term": term_body
+                })
+
+                index = next_index
+
+            # ======================================
+            # WHILE LOOP
+            # ======================================
+
+            elif line == "while" or line.startswith("while"):
+
+                # The only supported form is: while (condition)
+                match = re.fullmatch(r"while\s+\((.+)\)", line)
+
+                if not match:
+                    raise ExecutorError(
+                        "Invalid WHILE loop. Expected: while (condition)",
+                        line_number
+                    )
+
+                condition = match.group(1).strip()
+
+                if not condition:
+                    raise ExecutorError(
+                        "WHILE loop condition cannot be empty.",
+                        line_number
+                    )
+
+                loop_body, term_mode, term_body, next_index = parse_loop_sections(
+                    index + 1,
+                    "WHILE",
+                    line_number
+                )
+
+                nodes.append({
+                    "type": "while",
+                    "line": line_number,
+                    "condition": condition,
                     "body": loop_body,
                     "term_mode": term_mode,
                     "term": term_body
@@ -226,6 +276,20 @@ def execute_program(
     def is_number(value):
         # bool is a subclass of int in Python, so reject it explicitly.
         return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+    def run_term(node, local_scopes, completed_iteration):
+
+        # A TERM section runs only after normal loop completion.
+        # HARD also runs when a loop completes zero iterations.
+        should_run_term = (
+            node["term_mode"] == "hard"
+            or (node["term_mode"] == "soft" and completed_iteration)
+        )
+
+        if should_run_term:
+            return run_nodes(node["term"], local_scopes)
+
+        return True
 
     def run_nodes(nodes, local_scopes):
 
@@ -301,6 +365,7 @@ def execute_program(
                 local_scopes.append(loop_scope)
                 completed_iteration = False
                 current_value = start_value
+                loop_completed_normally = True
 
                 # Count upward by 1 and include the ending value.
                 while current_value <= end_value:
@@ -323,23 +388,74 @@ def execute_program(
                         if not report_error(error, node["line"]):
                             local_scopes.pop()
                             return False
+                        loop_completed_normally = False
                         break
 
                     current_value = next_value
 
-                # TERM runs once after the loop finishes naturally.
-                # HARD also runs when the loop had zero iterations.
-                should_run_term = (
-                    node["term_mode"] == "hard"
-                    or (node["term_mode"] == "soft" and completed_iteration)
-                )
-
-                if should_run_term:
-                    if not run_nodes(node["term"], local_scopes):
+                # Run TERM before removing the loop's local scope.
+                if loop_completed_normally:
+                    if not run_term(node, local_scopes, completed_iteration):
                         local_scopes.pop()
                         return False
 
-                # Remove loop locals after both body and TERM are finished.
+                # Remove loop locals after the body and TERM are finished.
+                local_scopes.pop()
+
+            # ======================================
+            # WHILE LOOP
+            # ======================================
+
+            elif node["type"] == "while":
+
+                # Each WHILE loop gets its own local scope.
+                # Local variables declared in the body remain available to TERM.
+                loop_scope = {}
+                local_scopes.append(loop_scope)
+                completed_iteration = False
+                loop_completed_normally = False
+
+                while True:
+                    try:
+                        # Re-check the condition before every iteration.
+                        condition_result = evaluate_condition(
+                            node["condition"],
+                            local_scopes
+                        )
+
+                        if not isinstance(condition_result, bool):
+                            raise ValueError(
+                                "WHILE condition must evaluate to true or false!"
+                            )
+
+                    except Exception as error:
+                        # An invalid condition is an error, not normal completion.
+                        # If the user chooses to continue, skip the rest of this loop.
+                        if not report_error(error, node["line"]):
+                            local_scopes.pop()
+                            return False
+                        break
+
+                    # A false condition means the loop finished normally.
+                    if not condition_result:
+                        loop_completed_normally = True
+                        break
+
+                    # Execute one complete loop iteration.
+                    if not run_nodes(node["body"], local_scopes):
+                        local_scopes.pop()
+                        return False
+
+                    completed_iteration = True
+
+                # TERM runs after normal completion, using the loop's local scope.
+                # HARD also runs when the condition was false at the beginning.
+                if loop_completed_normally:
+                    if not run_term(node, local_scopes, completed_iteration):
+                        local_scopes.pop()
+                        return False
+
+                # Remove loop locals after the body and TERM are finished.
                 local_scopes.pop()
 
         return True
