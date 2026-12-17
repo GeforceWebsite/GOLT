@@ -1,370 +1,277 @@
 # ==========================================
 # GOLT LANGUAGE
-# Version: 0.5.0
-# Features:
-# - Variables and constants
-# - Mathematical expressions
-# - Logic and conditionals
-# - FOR and WHILE loops
-# - Loop-local variables
-# - TERM sections
+# Version: 0.6.0
+# Variables, expressions, logic, loops, functions, arrays, and dictionaries.
 # ==========================================
 
 from pathlib import Path
-from interpreter.parser import evaluate_expression, ExpressionError
-from interpreter.executor import (
-    parse_program,
-    execute_program,
-    ExecutorError
-)
-import sys
-import json
 import re
+import sys
 
+from interpreter.parser import evaluate_expression, ExpressionError
+from interpreter.executor import parse_program, execute_program, ExecutorError
+from interpreter.functions import check_parameter
 
-# ==========================================
-# GOLT ERROR TYPE
-# ==========================================
 
 class GoltError(Exception):
     pass
 
 
-# ==========================================
-# GLOBAL VARIABLES AND CONSTANTS
-# ==========================================
-
 variables = {}
 constants = {}
+system = {"ERROR_MODE": "stop", "VERSION": "0.6.0", "DEBUG": False}
 
-system = {
-    "ERROR_MODE": "stop",
-    "VERSION": "0.5.0",
-    "DEBUG": False
+RESERVED = {
+    "let", "local", "const", "say", "true", "false", "system", "not",
+    "and", "or", "then", "if", "else", "end", "for", "do", "term",
+    "soft", "hard", "while", "function", "abort", "ParameterCheck"
 }
 
 
-# ==========================================
-# NAME CHECKING
-# ==========================================
-
 def check_name(name, is_constant=False):
-
-    # Constants start with an uppercase letter.
-    if is_constant:
-        pattern = r"[A-Z][A-Za-z0-9_]*"
-
-    # Variables and local variables start with a lowercase letter.
-    else:
-        pattern = r"[a-z][A-Za-z0-9_]*"
-
+    pattern = r"[A-Z][A-Za-z0-9_]*" if is_constant else r"[a-z][A-Za-z0-9_]*"
     if not re.fullmatch(pattern, name):
-        if is_constant:
-            raise GoltError(
-                f"Constant '{name}' must start with an uppercase letter!"
-            )
-        raise GoltError(
-            f"Variable '{name}' must start with a lowercase letter!"
-        )
-
-    # These words have special meanings in GOLT and cannot be names.
-    reserved = {
-        "let", "local", "const", "say", "true", "false", "system",
-        "not", "and", "or", "then", "if", "else", "end",
-        "for", "do", "term", "soft", "hard", "while", "function"
-    }
-
-    if name in reserved:
+        kind = "Constant" if is_constant else "Variable"
+        start = "uppercase" if is_constant else "lowercase"
+        raise GoltError(f"{kind} '{name}' must start with an {start} letter!")
+    if name in RESERVED:
         raise GoltError(f"'{name}' is a reserved word!")
 
 
-# ==========================================
-# VARIABLE SCOPE HELPERS
-# ==========================================
-
 def combine_variables(local_scopes=None):
-
-    # Start with global variables.
-    visible_variables = dict(variables)
-
-    # Inner scopes are added last, so they take priority over outer scopes.
+    visible = dict(variables)
     for scope in (local_scopes or []):
-        visible_variables.update(scope)
-
-    return visible_variables
+        visible.update(scope)
+    return visible
 
 
 def find_local_scope(name, local_scopes):
-
-    # Search from the innermost loop outward.
     for scope in reversed(local_scopes or []):
         if name in scope:
             return scope
-
     return None
 
 
-# ==========================================
-# VALUE READER
-# ==========================================
-
-def get_value(value, local_scopes=None):
-
-    value = value.strip()
-
-    if not value:
-        raise GoltError("Missing value!")
-
-    # Read strings using JSON's string reader.
-    if value.startswith('"') or value.endswith('"'):
-        try:
-            result = json.loads(value)
-
-            if not isinstance(result, str):
-                raise GoltError("Invalid string!")
-
-            return result
-
-        except json.JSONDecodeError:
-            raise GoltError(
-                "Invalid string or missing quotation mark!"
-            )
-
-    # Expressions can use global variables, loop counters, and local variables.
+def get_value(expression, local_scopes=None):
     try:
-        return evaluate_expression(
-            value,
-            combine_variables(local_scopes),
-            constants,
-            system
-        )
-
+        return evaluate_expression(expression, combine_variables(local_scopes), constants, system)
     except ExpressionError as error:
-        raise GoltError(str(error))
+        raise GoltError(str(error)) from error
 
 
-# ==========================================
-# RUNTIME ERROR HANDLER
-# ==========================================
+def split_assignment(text):
+    """Find the first standalone assignment '=' outside strings and brackets."""
+    quote = False
+    escaped = False
+    depth = 0
+    for index, char in enumerate(text):
+        if quote:
+            if char == '"' and not escaped:
+                quote = False
+            if char == "\\" and not escaped:
+                escaped = True
+            else:
+                escaped = False
+            continue
+        if char == '"': quote = True
+        elif char in "([{": depth += 1
+        elif char in ")]}": depth -= 1
+        elif char == "=" and depth == 0:
+            before = text[index - 1] if index else ""
+            after = text[index + 1] if index + 1 < len(text) else ""
+            if before not in "=!<>" and after != "=":
+                return text[:index].strip(), text[index + 1:].strip()
+    raise GoltError("Expected '=' in assignment!")
+
+
+def assign_target(target, value, local_scopes):
+    """Assign a variable or an indexed array/dictionary item."""
+    match = re.match(r"^([a-z][A-Za-z0-9_]*)(.*)$", target)
+    if not match:
+        raise GoltError("Invalid assignment target!")
+    name, suffix = match.groups()
+    # Function parameters may use the exact casing supplied in the function definition.
+    if not any(name in scope for scope in reversed(local_scopes or [])):
+        check_name(name)
+    if name in constants:
+        raise GoltError(f"Cannot change constant '{name}'!")
+
+    scope = find_local_scope(name, local_scopes)
+    if not suffix:
+        if scope is not None:
+            scope[name] = value
+        else:
+            variables[name] = value
+        return
+
+    if name in combine_variables(local_scopes):
+        current = combine_variables(local_scopes)[name]
+    else:
+        raise GoltError(f"Unknown variable '{name}'!")
+
+    # Read each bracket expression, respecting quoted keys and nested brackets.
+    parts = []
+    position = 0
+    while position < len(suffix):
+        if suffix[position].isspace():
+            position += 1
+            continue
+        if suffix[position] != "[":
+            raise GoltError("Indexed assignments must use brackets!")
+        start = position + 1
+        depth = 1
+        in_string = False
+        escaped = False
+        position += 1
+        while position < len(suffix) and depth:
+            char = suffix[position]
+            if in_string:
+                if char == '"' and not escaped: in_string = False
+                if char == "\\" and not escaped: escaped = True
+                else: escaped = False
+            else:
+                if char == '"': in_string = True
+                elif char == "[": depth += 1
+                elif char == "]": depth -= 1
+            position += 1
+        if depth:
+            raise GoltError("Missing closing bracket in assignment!")
+        parts.append(suffix[start:position - 1].strip())
+
+    if not parts:
+        raise GoltError("Invalid indexed assignment!")
+    keys = [get_value(part, local_scopes) for part in parts]
+    for key in keys[:-1]:
+        if isinstance(current, list):
+            if not isinstance(key, int) or isinstance(key, bool) or not 1 <= key <= len(current):
+                raise GoltError("Array index is out of range!")
+            current = current[key - 1]
+        elif isinstance(current, dict):
+            if key not in current:
+                raise GoltError(f"Dictionary key '{key}' was not found!")
+            current = current[key]
+        else:
+            raise GoltError("Only arrays and dictionaries can be indexed!")
+    key = keys[-1]
+    if isinstance(current, list):
+        if not isinstance(key, int) or isinstance(key, bool) or not 1 <= key <= len(current):
+            raise GoltError("Array index is out of range!")
+        from interpreter.parser import golt_type
+        if current and golt_type(value) != golt_type(current[0]):
+            raise GoltError("Array items must all have the same data type!")
+        current[key - 1] = value
+    elif isinstance(current, dict):
+        if not isinstance(key, str):
+            raise GoltError("Dictionary keys must be strings!")
+        current[key] = value
+    else:
+        raise GoltError("Only arrays and dictionaries can be indexed!")
+
 
 def handle_runtime_error(error, line_number):
-
     print(f"GOLT ERROR on line {line_number}: {error}")
-
-    # STOP MODE ends the program after an error.
-    if system["ERROR_MODE"] == "stop":
-        print("GOLT execution stopped.")
-        return False
-
-    # PAUSE MODE lets the user decide whether to continue.
     if system["ERROR_MODE"] == "pause":
-        print("\nGOLT execution paused.")
-        action = input(
-            "Press ENTER to continue, or type STOP to end: "
-        )
-
-        if action.strip().lower() == "stop":
-            print("GOLT execution stopped.")
-            return False
-
-        return True
-
+        action = input("GOLT execution paused. Press ENTER to continue, or type STOP: ")
+        if action.strip().lower() != "stop":
+            return True
     print("GOLT execution stopped.")
     return False
 
 
-# ==========================================
-# EXECUTE ONE GOLT COMMAND
-# ==========================================
-
 def execute_statement(line, line_number, local_scopes=None):
-
     local_scopes = local_scopes or []
 
-    # ======================================
-    # SAY COMMAND
-    # ======================================
-
     if line.startswith("say "):
-        message = line[4:].strip()
-        print(
-            f"[GOLT Line {line_number}] {get_value(message, local_scopes)}"
-        )
+        print(f"[GOLT Line {line_number}] {get_value(line[4:].strip(), local_scopes)}")
+        return
 
-    # ======================================
-    # LOCAL VARIABLE DECLARATION
-    # ======================================
+    if line.startswith("ParameterCheck(") and line.endswith(")"):
+        inside = line[len("ParameterCheck("):-1]
+        # The type is a quoted string; split only on the first top-level comma.
+        from interpreter.executor import split_arguments
+        args = split_arguments(inside)
+        if len(args) != 2 or not re.fullmatch(r'"(string|number|boolean|array|dictionary)"', args[1]):
+            raise GoltError('Expected: ParameterCheck(parameterName, "string")')
+        parameter_name = args[0].strip()
+        expected = args[1][1:-1]
+        check_parameter(parameter_name, expected, local_scopes)
+        return
 
-    elif line.startswith("local "):
-
+    if line.startswith("local "):
         if not local_scopes:
-            raise GoltError(
-                "LOCAL variables can only be declared inside a loop or function!"
-            )
+            raise GoltError("LOCAL variables can only be declared inside a loop or function!")
+        target, expression = split_assignment(line[6:])
+        check_name(target)
+        if target in constants:
+            raise GoltError(f"Cannot use the name of constant '{target}'!")
+        local_scopes[-1][target] = get_value(expression, local_scopes)
+        return
 
-        declaration = line[6:].split("=", 1)
-        if len(declaration) != 2:
-            raise GoltError(
-                "Invalid LOCAL command. Expected: local variableName = value"
-            )
-
-        name = declaration[0].strip()
-        value = declaration[1].strip()
-        check_name(name, is_constant=False)
-
-        if name in constants:
-            raise GoltError(
-                f"Cannot use the name of constant '{name}'!"
-            )
-
-        # LOCAL creates or resets a variable in the current loop scope.
-        # Repeating the declaration on later iterations resets its value.
-        new_value = get_value(value, local_scopes)
-        local_scopes[-1][name] = new_value
-
-    # ======================================
-    # LET COMMAND
-    # ======================================
-
-    elif line.startswith("let "):
-
-        declaration = line[4:].split("=", 1)
-        if len(declaration) != 2:
-            raise GoltError("Invalid LET command!")
-
-        name = declaration[0].strip()
-        value = declaration[1].strip()
-
-        # System properties are changed through the lowercase system namespace.
-        if name.startswith("system."):
-            parts = name.split(".")
-
-            if len(parts) != 2 or not parts[1]:
-                raise GoltError("Invalid system property!")
-
-            if parts[0] != "system":
-                raise GoltError("Unknown namespace!")
-
-            property_name = parts[1]
+    if line.startswith("let "):
+        target, expression = split_assignment(line[4:])
+        if target.startswith("system."):
+            property_name = target.split(".", 1)[1]
             if property_name not in system:
-                raise GoltError(
-                    f"Unknown system property '{property_name}'!"
-                )
-
-            new_value = get_value(value, local_scopes)
-
+                raise GoltError(f"Unknown system property '{property_name}'!")
+            new_value = get_value(expression, local_scopes)
             if property_name == "ERROR_MODE" and new_value not in ("stop", "pause"):
-                raise GoltError(
-                    "ERROR_MODE must be 'stop' or 'pause'!"
-                )
-
+                raise GoltError("ERROR_MODE must be 'stop' or 'pause'!")
             system[property_name] = new_value
-
         else:
-            check_name(name, is_constant=False)
+            assign_target(target, get_value(expression, local_scopes), local_scopes)
+        return
 
-            if name in constants:
-                raise GoltError(
-                    f"Cannot change constant '{name}'!"
-                )
-
-            # LET changes the nearest existing local, if one exists.
-            # Otherwise it creates or changes a global variable.
-            target_scope = find_local_scope(name, local_scopes)
-            new_value = get_value(value, local_scopes)
-
-            if target_scope is not None:
-                target_scope[name] = new_value
-            else:
-                variables[name] = new_value
-
-    # ======================================
-    # CONST COMMAND
-    # ======================================
-
-    elif line.startswith("const "):
-
-        declaration = line[6:].split("=", 1)
-        if len(declaration) != 2:
-            raise GoltError("Invalid CONST statement!")
-
-        name = declaration[0].strip()
-        value = declaration[1].strip()
+    if line.startswith("const "):
+        name, expression = split_assignment(line[6:])
         check_name(name, is_constant=True)
-
         if name in variables or name in constants:
-            raise GoltError(
-                f"'{name}' already exists!"
-            )
+            raise GoltError(f"'{name}' already exists!")
+        constants[name] = get_value(expression, local_scopes)
+        return
 
-        constants[name] = get_value(value, local_scopes)
+    # Indexed assignments such as numbers[1] = 50 do not use LET.
+    if "=" in line:
+        target, expression = split_assignment(line)
+        assign_target(target, get_value(expression, local_scopes), local_scopes)
+        return
 
-    else:
-        raise GoltError(f"Unknown command: {line}")
+    # Method calls such as numbers.add(5) are valid standalone statements.
+    if ".add(" in line or ".remove(" in line:
+        get_value(line, local_scopes)
+        return
+
+    raise GoltError(f"Unknown command: {line}")
 
 
-# ==========================================
-# EVALUATE AN IF CONDITION
-# ==========================================
-
-def evaluate_condition(condition, local_scopes=None):
-
-    result = get_value(condition, local_scopes)
-
+def evaluate_condition(expression, local_scopes=None):
+    result = get_value(expression, local_scopes)
     if not isinstance(result, bool):
-        raise GoltError(
-            "IF condition must evaluate to true or false!"
-        )
-
+        raise GoltError("Condition must evaluate to true or false!")
     return result
 
 
-# ==========================================
-# GOLT FILE RUNNER
-# ==========================================
-
 def run_golt_file(file_path):
-
+    global variables, constants
+    variables, constants = {}, {}
     file_path = Path(file_path)
-
     if not file_path.exists():
         print("GOLT ERROR: File not found!")
         return
-
-    source_code = file_path.read_text(encoding="utf-8")
-
-    # Parse the whole program before executing any commands.
+    source = file_path.read_text(encoding="utf-8")
     try:
-        program = parse_program(source_code)
-
+        program = parse_program(source)
     except ExecutorError as error:
-        print(
-            f"GOLT ERROR on line {error.line_number}: {error}"
-        )
+        print(f"GOLT ERROR on line {error.line_number}: {error}")
         print("GOLT execution stopped.")
         return
+    execute_program(program, execute_statement, evaluate_condition, get_value, handle_runtime_error)
 
-    # Execute the parsed program.
-    execute_program(
-        program,
-        execute_statement,
-        evaluate_condition,
-        get_value,
-        handle_runtime_error
-    )
-
-
-# ==========================================
-# MAIN ENTRY POINT
-# ==========================================
 
 def main():
-
     if len(sys.argv) != 2:
-        print("GOLT 0.5.0")
+        print("GOLT 0.6.0")
         print("Usage: python main.py programs/hello.golt")
         return
-
     run_golt_file(Path(sys.argv[1]))
 
 
