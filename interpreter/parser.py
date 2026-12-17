@@ -1,7 +1,7 @@
 # ==========================================
 # GOLT EXPRESSION PARSER
-# Version: 0.6.0
-# Evaluates expressions, arrays, dictionaries, and access methods.
+# Version: 0.7.0
+# Evaluates expressions and namespaced extension calls.
 # ==========================================
 
 from .lexer import tokenize, LexerError
@@ -12,22 +12,29 @@ class ExpressionError(Exception):
 
 
 def golt_type(value):
-    # GOLT treats whole and decimal numbers as the same data type.
-    if isinstance(value, bool): return "boolean"
-    if isinstance(value, (int, float)): return "number"
-    if isinstance(value, str): return "string"
-    if isinstance(value, list): return "array"
-    if isinstance(value, dict): return "dictionary"
+    # Whole numbers and decimal numbers share the same GOLT data type.
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, list):
+        return "array"
+    if isinstance(value, dict):
+        return "dictionary"
     return "unknown"
 
 
 class ExpressionParser:
-    def __init__(self, tokens, variables, constants=None, system=None):
+    def __init__(self, tokens, variables, constants=None, system=None, function_resolver=None):
         self.tokens = tokens
         self.position = 0
         self.variables = variables
         self.constants = constants or {}
         self.system = system or {}
+        # The executor supplies this function so expressions can call extensions.
+        self.function_resolver = function_resolver
 
     def current(self):
         return self.tokens[self.position] if self.position < len(self.tokens) else None
@@ -123,9 +130,12 @@ class ExpressionParser:
             if not self.is_number(left) or not self.is_number(right):
                 raise ExpressionError("Mathematical operators require numbers!")
             try:
-                if operator == "*": left *= right
-                elif operator == "/": left /= right
-                else: left %= right
+                if operator == "*":
+                    left *= right
+                elif operator == "/":
+                    left /= right
+                else:
+                    left %= right
             except ZeroDivisionError as error:
                 raise ExpressionError("Cannot divide by zero!") from error
         return left
@@ -159,13 +169,17 @@ class ExpressionParser:
             raise ExpressionError("Expected a value!")
         kind, value = token
 
-        if kind == "NUMBER" or kind == "STRING":
+        if kind in ("NUMBER", "STRING"):
             self.position += 1
             result = value
         elif kind == "NAME":
             self.position += 1
-            if value == "true": result = True
-            elif value == "false": result = False
+            if value == "true":
+                result = True
+            elif value == "false":
+                result = False
+            elif value in ("standard", "custom") and self.current() == ("SYMBOL", "."):
+                result = self.parse_extension_call(value)
             elif value == "system":
                 self.require(".", "Use system.PROPERTY to read system settings!")
                 prop = self.current()
@@ -173,9 +187,12 @@ class ExpressionParser:
                     raise ExpressionError("Unknown system property!")
                 self.position += 1
                 result = self.system[prop[1]]
-            elif value in self.variables: result = self.variables[value]
-            elif value in self.constants: result = self.constants[value]
-            else: raise ExpressionError(f"Unknown name '{value}'!")
+            elif value in self.variables:
+                result = self.variables[value]
+            elif value in self.constants:
+                result = self.constants[value]
+            else:
+                raise ExpressionError(f"Unknown name '{value}'!")
         elif value == "(":
             self.position += 1
             result = self.parse_or()
@@ -190,6 +207,40 @@ class ExpressionParser:
             raise ExpressionError(f"Unexpected token '{value}'!")
 
         return self.parse_postfix(result)
+
+    def parse_extension_call(self, category):
+        """Read category.extension.function(arguments)."""
+        self.require(".")
+        extension_token = self.current()
+        if not extension_token or extension_token[0] != "NAME":
+            raise ExpressionError("Expected an extension name after the first '.'!")
+        extension_name = extension_token[1]
+        self.position += 1
+
+        self.require(".", "Expected '.function' after the extension name!")
+        function_token = self.current()
+        if not function_token or function_token[0] != "NAME":
+            raise ExpressionError("Expected an extension function name!")
+        function_name = function_token[1]
+        self.position += 1
+
+        self.require("(", "Extension functions must be called with parentheses!")
+        arguments = []
+        if not self.match(")"):
+            while True:
+                arguments.append(self.parse_or())
+                if self.match(")"):
+                    break
+                self.require(",", "Function arguments must be separated by commas!")
+
+        if self.function_resolver is None:
+            raise ExpressionError("Extension functions are not available in this context!")
+        try:
+            return self.function_resolver(category, extension_name, function_name, arguments)
+        except ExpressionError:
+            raise
+        except Exception as error:
+            raise ExpressionError(str(error)) from error
 
     def parse_array(self):
         items = []
@@ -277,7 +328,10 @@ class ExpressionParser:
                     raise ExpressionError("Array remove index is out of range!")
                 return value.pop(index - 1)
             if method == "contains" and len(args) == 1:
-                return next((item for item in value if golt_type(item) == golt_type(args[0]) and item == args[0]), False)
+                return next(
+                    (item for item in value if golt_type(item) == golt_type(args[0]) and item == args[0]),
+                    False,
+                )
         if isinstance(value, dict):
             if method == "remove" and len(args) == 1 and isinstance(args[0], str):
                 if args[0] not in value:
@@ -288,9 +342,11 @@ class ExpressionParser:
         raise ExpressionError(f"Unknown method '{method}' or invalid arguments!")
 
 
-def evaluate_expression(expression, variables, constants=None, system=None):
+def evaluate_expression(expression, variables, constants=None, system=None, function_resolver=None):
     try:
         tokens = tokenize(expression)
     except LexerError as error:
         raise ExpressionError(str(error)) from error
-    return ExpressionParser(tokens, variables, constants, system).parse()
+    return ExpressionParser(
+        tokens, variables, constants, system, function_resolver
+    ).parse()
