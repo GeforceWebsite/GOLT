@@ -1,3 +1,84 @@
+name: Sync GOLT files from releases
+
+"on":
+  release:
+    types: [published]
+  # Lets you sync an existing release again from the Actions tab.
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to sync (for example: GoltV0.7.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-golt-release
+  cancel-in-progress: false
+
+jobs:
+  sync-release-files:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@v4
+        with:
+          # Release events normally point at a tag, so explicitly check out main.
+          ref: ${{ github.event.repository.default_branch || 'main' }}
+          fetch-depth: 0
+
+      - name: Download and unpack the release patch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$RELEASE_TAG" ]; then
+            echo "No release tag was provided."
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/golt-release"
+          gh release download "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "GOLT_*_patch.zip" \
+            --dir "$RUNNER_TEMP/golt-release"
+
+          # Require exactly one matching ZIP so the workflow cannot pick the wrong patch.
+          mapfile -t zip_files < <(find "$RUNNER_TEMP/golt-release" -maxdepth 1 -type f -name 'GOLT_*_patch.zip' -print)
+          if [ "${#zip_files[@]}" -ne 1 ]; then
+            echo "Expected exactly one GOLT_*_patch.zip asset, found ${#zip_files[@]}."
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/golt-release/unpacked"
+          unzip -q "${zip_files[0]}" -d "$RUNNER_TEMP/golt-release/unpacked"
+
+          # The ZIP must contain one top-level GOLT_<version> folder.
+          mapfile -t package_dirs < <(find "$RUNNER_TEMP/golt-release/unpacked" -mindepth 1 -maxdepth 1 -type d -name 'GOLT_*' -print)
+          if [ "${#package_dirs[@]}" -ne 1 ]; then
+            echo "Expected exactly one top-level GOLT_<version> folder, found ${#package_dirs[@]}."
+            exit 1
+          fi
+
+          RELEASE_ROOT="${package_dirs[0]}"
+          if [ ! -f "$RELEASE_ROOT/main.py" ]; then
+            echo "The release folder does not contain main.py at its top level."
+            exit 1
+          fi
+
+          echo "RELEASE_ROOT=$RELEASE_ROOT" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
+          echo "Prepared release $RELEASE_TAG from $RELEASE_ROOT."
+
+      - name: Replace files managed by the previous GOLT release
+        run: |
+          set -euo pipefail
+
+          # Remove only files named in the previous release's manifest.
           if [ -f .golt-release-files ]; then
             while IFS= read -r file; do
               [ -n "$file" ] || continue
