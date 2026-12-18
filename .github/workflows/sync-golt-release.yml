@@ -1,49 +1,48 @@
-name: Sync GOLT files from releases
+          if [ -f .golt-release-files ]; then
+            while IFS= read -r file; do
+              [ -n "$file" ] || continue
 
-on:
-  release:
-    types: [published]
-  # Allows an already-published release to be synced again after fixing this workflow.
-  workflow_dispatch:
-    inputs:
-      release_tag:
-        description: "Release tag to sync (for example: GoltV0.7.1)"
-        required: true
-        type: string
+              # Never allow the manifest to remove paths outside the repository
+              # or remove the workflow that performs the synchronization.
+              case "$file" in
+                /*|..|../*|*/../*|*/..|.github/workflows/sync-golt-release.yml|.golt-release-files)
+                  echo "Skipping unsafe or protected manifest path: $file"
+                  continue
+                  ;;
+              esac
 
-# Allows the workflow to commit the release files to the repository.
-permissions:
-  contents: write
+              rm -f -- "$file"
+            done < .golt-release-files
+          fi
 
-jobs:
-  sync-release-files:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out the default branch
-        uses: actions/checkout@v4
-        with:
-          # Release events point GITHUB_REF at the release tag by default.
-          # Use the repository's default branch so the commit has a real branch.
-          ref: ${{ github.event.repository.default_branch }}
-          fetch-depth: 0
+          # Copy the new release, preserving this workflow and its manifest.
+          rsync -a \
+            --exclude='.github/workflows/sync-golt-release.yml' \
+            --exclude='.golt-release-files' \
+            "$RELEASE_ROOT/" "$GITHUB_WORKSPACE/"
 
-      - name: Download the release patch
+          # Record the exact files managed by this release for the next update.
+          (
+            cd "$RELEASE_ROOT"
+            find . -type f \
+              ! -path './.github/workflows/sync-golt-release.yml' \
+              ! -path './.golt-release-files' \
+              -printf '%P\n' | sort
+          ) > "$GITHUB_WORKSPACE/.golt-release-files"
+
+      - name: Commit and push the updated GOLT files
         env:
-          GH_TOKEN: ${{ github.token }}
-          # Use the release tag automatically, or the tag entered for a manual run.
-          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'main' }}
         run: |
-          test -n "$RELEASE_TAG"
+          set -euo pipefail
 
-          mkdir -p "$RUNNER_TEMP/golt-release"
-          gh release download "$RELEASE_TAG" \
-            --repo "$GITHUB_REPOSITORY" \
-            --pattern "GOLT_*_patch.zip" \
-            --dir "$RUNNER_TEMP/golt-release"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "The repository already matches release $RELEASE_TAG."
+            exit 0
+          fi
 
-          ZIP_FILE="$(find "$RUNNER_TEMP/golt-release" -maxdepth 1 -type f -name 'GOLT_*_patch.zip' | head -n 1)"
-          test -n "$ZIP_FILE"
-
-          mkdir -p "$RUNNER_TEMP/golt-release/unpacked"
-          unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/golt-release/unpacked"
-          RELEASE_ROOT="$(find "$RUNNER_TEMP/golt-release/unpacked" -mindepth 1 -maxdepth 1 -type d -name 'GOLT_*' | head -n 1)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Sync GOLT files from $RELEASE_TAG"
+          git push origin "HEAD:$DEFAULT_BRANCH"
