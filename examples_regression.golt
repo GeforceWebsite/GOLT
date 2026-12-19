@@ -1,0 +1,25 @@
+-- A small check that important 0.6 language features still work.
+let numbers = [10, 20, 30]
+numbers[2] = 50
+numbers.add(60)
+say numbers[2]
+say numbers.length
+
+let player = {
+    "name" = "Alex",
+    "score" = 100
+}
+say player["name"]
+
+function report(value)
+    ParameterCheck(value, "number")
+    say value * 2
+    abort
+        say "Expected a number."
+end
+
+report(4)
+
+for i = 1, 3 do
+    say i
+end

@@ -1,6 +1,6 @@
 # ==========================================
 # GOLT LEXER
-# Version: 0.7.0
+# Version: 0.7.1
 # Turns expression text into safe, readable tokens.
 # ==========================================
 

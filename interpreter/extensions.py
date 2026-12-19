@@ -1,6 +1,6 @@
 # ==========================================
 # GOLT EXTENSION LOADER
-# Version: 0.7.0
+# Version: 0.7.1
 # Loads GOLT, Python, and hybrid extensions.
 # ==========================================
 
@@ -38,7 +38,9 @@ class ExtensionLoader:
         if category not in {"standard", "custom"}:
             raise ExtensionLoadError("Import category must be 'standard' or 'custom'.")
         if not self.NAME_PATTERN.fullmatch(name):
-            raise ExtensionLoadError("Extension names must start lowercase and use letters, numbers, or underscores.")
+            raise ExtensionLoadError(
+                "Extension names must start lowercase and use letters, numbers, or underscores."
+            )
 
         key = (category, name)
         if key in self.loaded:
@@ -67,8 +69,7 @@ class ExtensionLoader:
         if golt_path is None and python_path is None:
             raise ExtensionLoadError("An extension needs golt_entry, python_entry, or both.")
 
-        # A hybrid extension may provide both entry files under one namespace.
-        # Parse the GOLT file before executing any Python extension code.
+        # Parse GOLT before executing any Python extension code.
         golt_functions = self._load_golt(golt_path) if golt_path else []
         python_functions = self._load_python(python_path, category, name) if python_path else {}
 
@@ -136,7 +137,6 @@ class ExtensionLoader:
             raise ExtensionLoadError("Could not create a Python extension loader.")
 
         module = importlib.util.module_from_spec(spec)
-        # Python extensions are real Python code, so loading one executes it.
         sys.modules[module_name] = module
         try:
             spec.loader.exec_module(module)
@@ -151,7 +151,6 @@ class ExtensionLoader:
 
         if not isinstance(functions, dict):
             raise ExtensionLoadError("register() must return a dictionary of function names and functions.")
-
         for function_name, function in functions.items():
             if not isinstance(function_name, str) or not self.FUNCTION_PATTERN.fullmatch(function_name):
                 raise ExtensionLoadError("Python extension function names must be valid identifiers.")
@@ -160,11 +159,8 @@ class ExtensionLoader:
         return functions
 
     def _load_golt(self, golt_path):
-        """Parse a GOLT extension and require it to contain function definitions only."""
-        # Local import avoids a circular import while executor.py imports this loader.
-        from .executor import parse_program
-        from .executor import ExecutorError
-
+        """Parse a GOLT extension and require function definitions only."""
+        from .executor import parse_program, ExecutorError
         try:
             program = parse_program(golt_path.read_text(encoding="utf-8"))
         except (ExecutorError, OSError) as error:

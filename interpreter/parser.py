@@ -1,7 +1,7 @@
 # ==========================================
 # GOLT EXPRESSION PARSER
-# Version: 0.7.0
-# Evaluates expressions and namespaced extension calls.
+# Version: 0.7.1
+# Evaluates expressions, data structures, function calls, and extensions.
 # ==========================================
 
 from .lexer import tokenize, LexerError
@@ -27,14 +27,14 @@ def golt_type(value):
 
 
 class ExpressionParser:
-    def __init__(self, tokens, variables, constants=None, system=None, function_resolver=None):
+    def __init__(self, tokens, variables, constants=None, system=None, function_caller=None):
         self.tokens = tokens
         self.position = 0
         self.variables = variables
         self.constants = constants or {}
         self.system = system or {}
-        # The executor supplies this function so expressions can call extensions.
-        self.function_resolver = function_resolver
+        # The executor supplies this function so expressions can call GOLT functions.
+        self.function_caller = function_caller
 
     def current(self):
         return self.tokens[self.position] if self.position < len(self.tokens) else None
@@ -180,6 +180,8 @@ class ExpressionParser:
                 result = False
             elif value in ("standard", "custom") and self.current() == ("SYMBOL", "."):
                 result = self.parse_extension_call(value)
+            elif self.current() == ("SYMBOL", "(") and self.function_caller is not None:
+                result = self.parse_function_call(value)
             elif value == "system":
                 self.require(".", "Use system.PROPERTY to read system settings!")
                 prop = self.current()
@@ -208,8 +210,31 @@ class ExpressionParser:
 
         return self.parse_postfix(result)
 
+    def parse_function_call(self, function_name):
+        """Read functionName(argument1, argument2) inside an expression."""
+        self.require("(", "Function calls must use parentheses!")
+        arguments = []
+        if not self.match(")"):
+            while True:
+                arguments.append(self.parse_or())
+                if self.match(")"):
+                    break
+                self.require(",", "Function arguments must be separated by commas!")
+
+        try:
+            result = self.function_caller(function_name, arguments)
+            if result is None:
+                raise ExpressionError(
+                    f"Function '{function_name}' did not return a value and cannot be used in an expression!"
+                )
+            return result
+        except ExpressionError:
+            raise
+        except Exception as error:
+            raise ExpressionError(str(error)) from error
+
     def parse_extension_call(self, category):
-        """Read category.extension.function(arguments)."""
+        """Read category.extension.function(arguments) as one function call."""
         self.require(".")
         extension_token = self.current()
         if not extension_token or extension_token[0] != "NAME":
@@ -233,10 +258,16 @@ class ExpressionParser:
                     break
                 self.require(",", "Function arguments must be separated by commas!")
 
-        if self.function_resolver is None:
+        if self.function_caller is None:
             raise ExpressionError("Extension functions are not available in this context!")
+        qualified_name = f"{category}.{extension_name}.{function_name}"
         try:
-            return self.function_resolver(category, extension_name, function_name, arguments)
+            result = self.function_caller(qualified_name, arguments)
+            if result is None:
+                raise ExpressionError(
+                    f"Function '{qualified_name}' did not return a value and cannot be used in an expression!"
+                )
+            return result
         except ExpressionError:
             raise
         except Exception as error:
@@ -342,11 +373,11 @@ class ExpressionParser:
         raise ExpressionError(f"Unknown method '{method}' or invalid arguments!")
 
 
-def evaluate_expression(expression, variables, constants=None, system=None, function_resolver=None):
+def evaluate_expression(expression, variables, constants=None, system=None, function_caller=None):
     try:
         tokens = tokenize(expression)
     except LexerError as error:
         raise ExpressionError(str(error)) from error
     return ExpressionParser(
-        tokens, variables, constants, system, function_resolver
+        tokens, variables, constants, system, function_caller
     ).parse()

@@ -1,0 +1,27 @@
+-- Basic return value
+function addNumbers(a, b)
+    return a + b
+end
+
+let result = addNumbers(10, 20)
+say result
+
+-- Returning from inside a conditional
+function checkScore(score)
+    if score >= 50 then
+        return "Passed"
+    else
+        return "Try again"
+    end
+end
+
+say checkScore(75)
+say checkScore(20)
+
+-- Returning an array
+function makeNumbers()
+    return [4, 5, 6]
+end
+
+let numbers = makeNumbers()
+say numbers[2]

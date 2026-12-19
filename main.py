@@ -1,7 +1,7 @@
 # ==========================================
 # GOLT LANGUAGE
-# Version: 0.7.0
-# Adds standard, custom, Python, and hybrid extensions.
+# Version: 0.7.1
+# Adds return values to GOLT functions.
 # ==========================================
 
 from pathlib import Path
@@ -19,12 +19,12 @@ class GoltError(Exception):
 
 variables = {}
 constants = {}
-system = {"ERROR_MODE": "stop", "VERSION": "0.7.0", "DEBUG": False}
+system = {"ERROR_MODE": "stop", "VERSION": "0.7.1", "DEBUG": False}
 
 RESERVED = {
     "let", "local", "const", "say", "true", "false", "system", "not",
     "and", "or", "then", "if", "else", "end", "for", "do", "term",
-    "soft", "hard", "while", "function", "abort", "ParameterCheck", "import"
+    "soft", "hard", "while", "function", "abort", "ParameterCheck", "return", "import"
 }
 
 
@@ -52,15 +52,15 @@ def find_local_scope(name, local_scopes):
     return None
 
 
-def get_value(expression, local_scopes=None, function_resolver=None):
-    """Evaluate an expression, optionally allowing namespaced extension calls."""
+def get_value(expression, local_scopes=None, function_caller=None):
+    """Evaluate an expression, including calls to GOLT functions."""
     try:
         return evaluate_expression(
             expression,
             combine_variables(local_scopes),
             constants,
             system,
-            function_resolver,
+            function_caller,
         )
     except ExpressionError as error:
         raise GoltError(str(error)) from error
@@ -253,7 +253,7 @@ def execute_statement(line, line_number, local_scopes=None, evaluator=None):
         assign_target(target, evaluate(expression, local_scopes), local_scopes, evaluate)
         return
 
-    # Standalone array/dictionary methods and namespaced extension calls.
+    # Standalone array and dictionary method calls are valid statements.
     if re.search(r"\.[A-Za-z][A-Za-z0-9_]*\s*\(", line):
         evaluate(line, local_scopes)
         return
@@ -285,21 +285,15 @@ def run_golt_file(file_path):
         print("GOLT execution stopped.")
         return
 
-    # Extensions live beside main.py, not beside the program being executed.
+    # Extensions are stored beside main.py in standard/ and custom/ folders.
     extension_root = Path(__file__).resolve().parent
-    execute_program(
-        program,
-        execute_statement,
-        evaluate_condition,
-        get_value,
-        handle_runtime_error,
-        extension_root=extension_root,
-    )
+    execute_program(program, execute_statement, evaluate_condition,
+                    get_value, handle_runtime_error, extension_root=extension_root)
 
 
 def main():
     if len(sys.argv) != 2:
-        print("GOLT 0.7.0")
+        print("GOLT 0.7.1")
         print("Usage: python main.py programs/hello.golt")
         return
     run_golt_file(Path(sys.argv[1]))

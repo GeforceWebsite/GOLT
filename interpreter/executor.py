@@ -1,14 +1,14 @@
 # ==========================================
 # GOLT EXECUTOR
-# Version: 0.7.0
-# Parses and runs functions, imports, conditions, and loops.
+# Version: 0.7.1
+# Parses and runs functions, imports, conditions, loops, and return statements.
 # ==========================================
 
 import re
 from pathlib import Path
 
-from .extensions import ExtensionLoader, ExtensionLoadError
-from .functions import FunctionManager, ParameterCheckError
+from .extensions import ExtensionLoader
+from .functions import FunctionManager, ParameterCheckError, ReturnSignal
 
 
 class ExecutorError(Exception):
@@ -94,7 +94,7 @@ def parse_program(source_code):
         lines.append(pending)
         source_line_numbers.append(pending_line)
 
-    def parse_block(start, allow_functions=False, allow_abort=False, allow_imports=False):
+    def parse_block(start, allow_functions=False, allow_abort=False, allow_return=False, allow_imports=False):
         nodes, index = [], start
         while index < len(lines):
             line = lines[index].strip()
@@ -108,7 +108,7 @@ def parse_program(source_code):
             if line.startswith("term") and line not in ("term : soft", "term : hard"):
                 raise ExecutorError("Use 'term : soft' or 'term : hard'.", number)
 
-            # Imports are only allowed at the top level of a program.
+            # IMPORT is only permitted at the top level of a GOLT program.
             if line == "import" or line.startswith("import "):
                 if not allow_imports:
                     raise ExecutorError("IMPORT statements must be at the top level.", number)
@@ -129,7 +129,7 @@ def parse_program(source_code):
                     raise ExecutorError("Expected: function name(parameter1, parameter2)", number)
                 name, raw_parameters = match.groups()
                 reserved = {"let", "local", "const", "say", "if", "else", "end", "for",
-                            "while", "term", "abort", "ParameterCheck", "import"}
+                            "while", "term", "abort", "ParameterCheck", "return", "import"}
                 if name in reserved:
                     raise ExecutorError(f"'{name}' is a reserved function name.", number)
                 try:
@@ -140,10 +140,10 @@ def parse_program(source_code):
                     raise ExecutorError("Function parameters must be valid names.", number)
                 if len(set(parameters)) != len(parameters):
                     raise ExecutorError("Function parameter names must be unique.", number)
-                body, stop, marker = parse_block(index + 1, allow_abort=True)
+                body, stop, marker = parse_block(index + 1, allow_abort=True, allow_return=True)
                 abort_body = []
                 if marker == "abort":
-                    abort_body, end_index, marker = parse_block(stop + 1)
+                    abort_body, end_index, marker = parse_block(stop + 1, allow_return=True)
                     if marker != "end":
                         raise ExecutorError("Missing END after function abort section.", number)
                     next_index = end_index + 1
@@ -160,10 +160,10 @@ def parse_program(source_code):
                 match = re.fullmatch(r"if\s+(.+?)\s+then", line)
                 if not match:
                     raise ExecutorError("Expected: if condition then", number)
-                yes, stop, marker = parse_block(index + 1)
+                yes, stop, marker = parse_block(index + 1, allow_return=allow_return)
                 no = []
                 if marker == "else":
-                    no, end_index, marker = parse_block(stop + 1)
+                    no, end_index, marker = parse_block(stop + 1, allow_return=allow_return)
                     if marker != "end":
                         raise ExecutorError("Missing END for IF.", number)
                     index = end_index + 1
@@ -180,7 +180,7 @@ def parse_program(source_code):
                 if not match:
                     raise ExecutorError("Expected: for i = 1, 5 do", number)
                 body, term_mode, term_body, next_index = parse_loop(
-                    lines, index + 1, "FOR", number, parse_block
+                    lines, index + 1, "FOR", number, parse_block, allow_return
                 )
                 nodes.append({"type": "for", "variable": match.group(1),
                               "start": match.group(2), "finish": match.group(3),
@@ -194,7 +194,7 @@ def parse_program(source_code):
                 if not match:
                     raise ExecutorError("Expected: while (condition)", number)
                 body, term_mode, term_body, next_index = parse_loop(
-                    lines, index + 1, "WHILE", number, parse_block
+                    lines, index + 1, "WHILE", number, parse_block, allow_return
                 )
                 nodes.append({"type": "while", "condition": match.group(1),
                               "body": body, "term_mode": term_mode,
@@ -202,7 +202,18 @@ def parse_program(source_code):
                 index = next_index
                 continue
 
-            call = re.fullmatch(r"([A-Za-z][A-Za-z0-9_]*)\s*\((.*)\)", line)
+            if line == "return" or line.startswith("return "):
+                if not allow_return:
+                    raise ExecutorError("RETURN can only be used inside a function.", number)
+                expression = line[6:].strip() if line != "return" else None
+                nodes.append({"type": "return", "expression": expression, "line": number})
+                index += 1
+                continue
+
+            call = re.fullmatch(
+                r"((?:standard|custom)\.[a-z][A-Za-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*|[A-Za-z][A-Za-z0-9_]*)\s*\((.*)\)",
+                line,
+            )
             if call and not line.startswith("ParameterCheck("):
                 try:
                     args = split_arguments(call.group(2))
@@ -215,12 +226,12 @@ def parse_program(source_code):
             index += 1
         return nodes, index, None
 
-    def parse_loop(lines_ref, start, loop_name, line_number, block_parser):
-        body, stop, marker = block_parser(start)
+    def parse_loop(lines_ref, start, loop_name, line_number, block_parser, allow_return=False):
+        body, stop, marker = block_parser(start, allow_return=allow_return)
         mode, term_body = None, []
         if marker in ("term : soft", "term : hard"):
             mode = marker.split(":", 1)[1].strip()
-            term_body, end_index, marker = block_parser(stop + 1)
+            term_body, end_index, marker = block_parser(stop + 1, allow_return=allow_return)
             if marker != "end":
                 raise ExecutorError(f"Missing END for {loop_name} TERM.", line_number)
             return body, mode, term_body, end_index + 1
@@ -238,18 +249,19 @@ def parse_program(source_code):
 
 
 def _is_valid_golt_value(value):
-    """Reject Python objects that the GOLT language cannot represent."""
+    """Reject Python objects that GOLT cannot represent."""
     if value is None or isinstance(value, (bool, int, float, str)):
         return True
     if isinstance(value, list):
         if not value:
             return True
         first_type = type(value[0])
-        if first_type is int or first_type is float:
-            same_type = lambda item: isinstance(item, (int, float)) and not isinstance(item, bool)
-        else:
-            same_type = lambda item: type(item) is first_type
-        return all(same_type(item) and _is_valid_golt_value(item) for item in value)
+        if first_type in (int, float) and not isinstance(value[0], bool):
+            return all(
+                isinstance(item, (int, float)) and not isinstance(item, bool)
+                and _is_valid_golt_value(item) for item in value
+            )
+        return all(type(item) is first_type and _is_valid_golt_value(item) for item in value)
     if isinstance(value, dict):
         return all(isinstance(key, str) and _is_valid_golt_value(item)
                    for key, item in value.items())
@@ -262,7 +274,7 @@ def execute_program(program, execute_statement, evaluate_condition, evaluate_val
     extension_loader = ExtensionLoader(extension_root or Path.cwd())
     registered_extensions = set()
 
-    # Register the program's own functions before running any statements.
+    # Register functions first so a function can be called before its definition.
     try:
         for node in program:
             if node["type"] == "function_def":
@@ -272,39 +284,41 @@ def execute_program(program, execute_statement, evaluate_condition, evaluate_val
         return False
 
     def run_nodes(nodes, scopes, depth=0):
-        # Each execution level gets a resolver that knows the current call depth.
-        def resolve_extension(category, extension_name, function_name, arguments):
-            key = (category, extension_name)
-            loaded = extension_loader.loaded.get(key)
-            if loaded is None:
-                raise ValueError(
-                    f"Extension '{category}.{extension_name}' has not been imported."
-                )
-
-            # Python functions and GOLT functions share the category.extension namespace.
-            python_function = loaded.python_functions.get(function_name)
-            if python_function is not None:
-                try:
-                    result = python_function(*arguments)
-                except Exception as error:
+        def call_function(name, arguments):
+            """Call normal GOLT functions or an imported extension function."""
+            if name.startswith(("standard.", "custom.")):
+                parts = name.split(".")
+                if len(parts) != 3:
+                    raise ValueError("Extension calls must use category.extension.function().")
+                category, extension_name, function_name = parts
+                loaded = extension_loader.loaded.get((category, extension_name))
+                if loaded is None:
                     raise ValueError(
-                        f"Python extension '{category}.{extension_name}.{function_name}' failed: {error}"
-                    ) from error
-                if not _is_valid_golt_value(result):
-                    raise ValueError(
-                        "Python extensions must return a GOLT value: string, number, boolean, array, dictionary, or no value."
+                        f"Extension '{category}.{extension_name}' has not been imported."
                     )
-                return result
 
-            qualified_name = f"{category}.{extension_name}.{function_name}"
-            if manager.get(qualified_name) is not None:
-                return manager.invoke_values(
-                    qualified_name, arguments, depth, run_nodes, evaluate_here, scopes
-                )
-            raise ValueError(f"Extension function '{qualified_name}' was not found.")
+                python_function = loaded.python_functions.get(function_name)
+                if python_function is not None:
+                    try:
+                        result = python_function(*arguments)
+                    except Exception as error:
+                        raise ValueError(
+                            f"Python extension '{name}' failed: {error}"
+                        ) from error
+                    if not _is_valid_golt_value(result):
+                        raise ValueError(
+                            "Python extensions must return a GOLT value: string, number, "
+                            "boolean, array, dictionary, or no value."
+                        )
+                    return result
+
+            # This also handles GOLT functions loaded from an extension folder.
+            return manager.invoke_values(
+                name, arguments, depth, run_nodes, evaluate_here, scopes
+            )
 
         def evaluate_here(expression, local_scopes=None):
-            return evaluate_value(expression, local_scopes, resolve_extension)
+            return evaluate_value(expression, local_scopes, call_function)
 
         for node in nodes:
             kind, line = node["type"], node["line"]
@@ -316,7 +330,7 @@ def execute_program(program, execute_statement, evaluate_condition, evaluate_val
                     loaded = extension_loader.load(*extension_key)
                     if extension_key not in registered_extensions:
                         for function_node in loaded.golt_functions:
-                            # Add the full namespace to each imported GOLT function.
+                            # Put imported GOLT functions in their official namespace.
                             namespaced_node = dict(function_node)
                             namespaced_node["name"] = (
                                 f"{node['category']}.{node['name']}.{function_node['name']}"
@@ -324,8 +338,14 @@ def execute_program(program, execute_statement, evaluate_condition, evaluate_val
                             manager.register(namespaced_node)
                         registered_extensions.add(extension_key)
                 elif kind == "function_call":
-                    manager.invoke(node["name"], node["arguments"], depth,
-                                   run_nodes, evaluate_here, scopes)
+                    # Evaluate arguments before invoking either kind of function.
+                    values = [evaluate_here(arg, scopes) for arg in node["arguments"]]
+                    call_function(node["name"], values)
+                elif kind == "return":
+                    value = None
+                    if node["expression"] is not None:
+                        value = evaluate_here(node["expression"], scopes)
+                    raise ReturnSignal(value)
                 elif kind == "statement":
                     execute_statement(node["code"], line, scopes, evaluate_here)
                 elif kind == "if":
@@ -360,8 +380,8 @@ def execute_program(program, execute_statement, evaluate_condition, evaluate_val
                     if node["term_mode"] == "hard" or (node["term_mode"] == "soft" and completed):
                         run_nodes(node["term"], scopes, depth)
                     scopes.pop()
-            except ParameterCheckError:
-                # Let the function manager catch this and run the ABORT section.
+            except (ParameterCheckError, ReturnSignal):
+                # These signals must reach the function manager unchanged.
                 raise
             except Exception as error:
                 if not handle_error(error, line):

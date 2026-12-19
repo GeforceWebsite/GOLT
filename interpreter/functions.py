@@ -1,8 +1,16 @@
 # ==========================================
 # GOLT FUNCTION MANAGER
-# Version: 0.7.0
+# Version: 0.7.1
 # Handles functions, parameters, and abort sections.
 # ==========================================
+
+
+class ReturnSignal(Exception):
+    """Internal signal that carries a value out of a GOLT function."""
+
+    def __init__(self, value):
+        self.value = value
+        super().__init__("GOLT function returned a value.")
 
 
 class ParameterCheckError(Exception):
@@ -23,7 +31,7 @@ class FunctionManager:
         self.max_call_depth = max_call_depth
 
     def register(self, function_node):
-        """Register a normal or namespaced GOLT function."""
+        """Register a GOLT function."""
         name = function_node["name"]
         if name in self.functions:
             raise ValueError(f"Function '{name}' is already defined.")
@@ -77,13 +85,17 @@ class FunctionManager:
 
         try:
             run_nodes(function["body"], function_scopes, call_depth + 1)
+        except ReturnSignal as signal:
+            # RETURN immediately exits the function and sends its value to the caller.
+            return signal.value
         except ParameterCheckError:
             # A failed parameter check skips the normal body and runs ABORT.
             if function["abort"]:
-                run_nodes(function["abort"], function_scopes, call_depth + 1)
-            # GOLT functions do not have a RETURN feature yet, so they return no value.
+                try:
+                    run_nodes(function["abort"], function_scopes, call_depth + 1)
+                except ReturnSignal as signal:
+                    return signal.value
             return None
-        # GOLT functions do not have a RETURN feature yet, so they return no value.
         return None
 
 
